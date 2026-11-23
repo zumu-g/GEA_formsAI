@@ -323,3 +323,17 @@ def test_rent_and_bond_print_in_dollars_with_cents(sample_bundle_dict):
 def test_non_numeric_rent_prints_as_given(sample_bundle_dict):
     ctx = _new_lease(sample_bundle_dict, rent_amount="TBC")
     assert "TBC" in build_html(ctx).html
+
+
+@pytest.mark.parametrize(
+    "rent,period,bond",
+    [("3867", "calendar month", "3867.00"), ("615", "week", "2672.32"), ("1230", "fortnight", "2672.32"), ("$2,000", "month", "2000.00")],
+)
+def test_blank_bond_defaults_to_one_months_rent(sample_bundle_dict, rent, period, bond):
+    ctx = _new_lease(sample_bundle_dict, rent_amount=rent, rent_period=period, bond_amount="")
+    assert ctx["bond_amount"] == bond
+
+
+def test_caller_bond_wins_and_unparseable_rent_leaves_bond_blank(sample_bundle_dict):
+    assert _new_lease(sample_bundle_dict, bond_amount="1000")["bond_amount"] == "1000"
+    assert _new_lease(sample_bundle_dict, rent_amount="TBC", bond_amount="")["bond_amount"] == ""

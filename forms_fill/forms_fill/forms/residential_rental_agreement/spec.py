@@ -10,6 +10,7 @@ signatures) print as empty labelled fields for the PM or renters to complete.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
 from ...formspec import FormSpec
@@ -175,6 +176,29 @@ def apply_new_lease_defaults(ctx: dict[str, str]) -> None:
     for name in ("first_rent_due_date", "bond_due_date"):
         if start_value and not ctx.get(name):
             ctx[name] = start_value
+    if not ctx.get("bond_amount"):
+        ctx["bond_amount"] = _one_months_rent(ctx.get("rent_amount", ""), ctx.get("rent_period", ""))
+
+
+# CAV conversion: weekly rent / 7 x 365 / 12 gives the monthly rent.
+_DAYS_PER_PERIOD = {"week": 7, "fortnight": 14}
+
+
+def _one_months_rent(rent: str, period: str) -> str:
+    """GEA policy: bond is one month's rent. Blank when rent or period is unknown."""
+
+    try:
+        amount = Decimal(rent.replace("$", "").replace(",", "").strip())
+    except InvalidOperation:
+        return ""
+    period = period.strip().lower()
+    if "month" in period:
+        monthly = amount
+    elif period in _DAYS_PER_PERIOD:
+        monthly = amount / _DAYS_PER_PERIOD[period] * 365 / 12
+    else:
+        return ""
+    return str(monthly.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 def build_context(bundle: TenancyBundle, fields: dict) -> dict[str, str]:
