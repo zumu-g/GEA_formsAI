@@ -389,7 +389,19 @@ def lease_approve_send(
     except signing.SigningSendError as exc:  # lease stays a draft, PM can retry
         return _err(502, "upstream_error", str(exc))
     leases.update(request_id, status="sent", signers_expected=len(signers))
-    return {"ok": True, "signers": len(signers)}
+    body = {"ok": True, "signers": len(signers)}
+    _office_copy(body, request_id, facts, "sent for signing")
+    return body
+
+
+def _office_copy(body: dict, request_id: str, facts: dict, stage: str) -> None:
+    """Email the office a covered copy of the lease; a failure only adds a warning."""
+
+    from . import lease_copy
+
+    pdfs = sorted((OUTPUT_ROOT / request_id).glob("*.pdf"))
+    if pdfs and (warning := lease_copy.send_copy(facts, pdfs[0], stage, request_id)):
+        body.setdefault("warnings", []).append(warning)
 
 
 # ── tenant signing pages (public: the link token is the credential) ─────────
@@ -867,6 +879,8 @@ def fill(payload: dict[str, Any], authorization: str = Header(default="")) -> An
     if result.form == leases.LEASE_FORM:
         leases.save(request_id, idem_key, result._context)
     body = result.model_dump()
+    if result.form == leases.LEASE_FORM:
+        _office_copy(body, request_id, result._context, "draft")
     body["request_id"] = request_id
     # engine contract: files.* are absolute, token-protected URLs
     body["files"] = {
