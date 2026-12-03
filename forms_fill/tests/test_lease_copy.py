@@ -37,12 +37,11 @@ def test_terms_lists_the_key_terms_and_blank_ones():
     assert rows["Bond"] == "BLANK"
 
 
-def test_with_cover_puts_terms_page_first(tmp_path):
-    out = fitz.open(stream=lease_copy.with_cover(FACTS, _lease_pdf(tmp_path / "l.pdf"), "Draft"), filetype="pdf")
-    assert out.page_count == 2
+def test_cover_pdf_is_one_a4_terms_page():
+    out = fitz.open(stream=lease_copy.cover_pdf(FACTS, "Draft"), filetype="pdf")
+    assert out.page_count == 1
     first = out[0].get_text()
     assert "DRAFT" in first and "$530 per week" in first and "Kylie Clarke" in first
-    assert "LEASE BODY" in out[1].get_text()
     assert round(out[0].rect.width) == 595  # A4
 
 
@@ -60,14 +59,17 @@ def test_send_copy_emails_pdf_to_configured_address(tmp_path, monkeypatch):
     msg = sent[0]
     assert msg["to"] == ["stuart@grantsea.com.au"]
     assert "8 Kew Court" in msg["subject"] and "Draft" in msg["subject"]
-    pdf = base64.b64decode(msg["attachments"][0]["content"])
-    assert fitz.open(stream=pdf, filetype="pdf").page_count == 2
+    terms, lease = (base64.b64decode(a["content"]) for a in msg["attachments"])
+    assert msg["attachments"][0]["filename"].startswith("key-terms-")
+    assert "$530 per week" in fitz.open(stream=terms, filetype="pdf")[0].get_text()
+    assert lease == (tmp_path / "l.pdf").read_bytes()  # the lease goes out untouched
 
 
 @pytest.mark.parametrize("env", [{}, {"LEASE_COPY_TO": "s@x"}])
 def test_send_copy_never_raises_and_reports_why(tmp_path, monkeypatch, env):
     monkeypatch.delenv("RESEND_API_KEY", raising=False)
     monkeypatch.delenv("LEASE_COPY_TO", raising=False)
+    monkeypatch.delenv("LEASE_COPY_RESEND_KEY", raising=False)
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     warning = lease_copy.send_copy(FACTS, _lease_pdf(tmp_path / "l.pdf"), "Draft", "r1")

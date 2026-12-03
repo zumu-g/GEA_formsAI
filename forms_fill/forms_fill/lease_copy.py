@@ -1,8 +1,8 @@
-"""Office copy of every lease: a one-page terms cover in front of the lease PDF,
+"""Office copy of every lease: a one-page terms sheet and the lease, as two PDFs,
 emailed to LEASE_COPY_TO when it is drafted and when it is sent for signing.
 
 Never raises: a failed copy returns a warning string so the fill or send still succeeds.
-Env: LEASE_COPY_TO, RESEND_API_KEY, MAIL_FROM (same as signing.py).
+Env: LEASE_COPY_TO, LEASE_COPY_RESEND_KEY (else RESEND_API_KEY), MAIL_FROM (same as signing.py).
 """
 
 from __future__ import annotations
@@ -60,8 +60,8 @@ def terms(facts: dict) -> list[tuple[str, str]]:
     return [(k, v or "BLANK") for k, v in rows]
 
 
-def with_cover(facts: dict, lease_pdf: Path, stage: str) -> bytes:
-    """An A4 terms page followed by the lease, as PDF bytes."""
+def cover_pdf(facts: dict, stage: str) -> bytes:
+    """A one-page A4 terms sheet, kept apart from the lease so it can be dropped when forwarding."""
 
     rows = "".join(
         f"<tr><td style='padding:6px 12px 6px 0;color:#555'>{html.escape(k)}</td>"
@@ -77,15 +77,15 @@ def with_cover(facts: dict, lease_pdf: Path, stage: str) -> bytes:
     out = fitz.open()
     page = out.new_page(width=595, height=842)  # A4 portrait
     page.insert_htmlbox(fitz.Rect(56, 56, 539, 786), page_html)
-    with fitz.open(lease_pdf) as lease:
-        out.insert_pdf(lease)
     return out.tobytes()
 
 
 def send_copy(facts: dict, lease_pdf: Path, stage: str, request_id: str) -> str | None:
-    """Email the covered lease to LEASE_COPY_TO. None when sent, else a warning."""
+    """Email the terms sheet and the lease to LEASE_COPY_TO. None when sent, else a warning."""
 
-    to, key = os.environ.get("LEASE_COPY_TO", ""), os.environ.get("RESEND_API_KEY", "")
+    # own key var so a host can send office copies without enabling renter signing emails
+    to = os.environ.get("LEASE_COPY_TO", "")
+    key = os.environ.get("LEASE_COPY_RESEND_KEY") or os.environ.get("RESEND_API_KEY", "")
     if not to or not key:
         return "lease copy not emailed: set LEASE_COPY_TO and RESEND_API_KEY"
     address = _val(facts.get("premises_address")) or "address blank"
@@ -98,11 +98,13 @@ def send_copy(facts: dict, lease_pdf: Path, stage: str, request_id: str) -> str 
                 "to": [to],
                 "subject": f"Lease {stage}: {address}",
                 "html": f"<p>Office copy of the lease ({html.escape(stage)}), formsAI request {request_id}. "
-                        "Key terms are on page 1.</p>",
-                "attachments": [{
-                    "filename": f"lease-{request_id}.pdf",
-                    "content": base64.b64encode(with_cover(facts, lease_pdf, stage)).decode(),
-                }],
+                        "Key terms are in their own PDF; forward only the lease.</p>",
+                "attachments": [
+                    {"filename": f"key-terms-{request_id}.pdf",
+                     "content": base64.b64encode(cover_pdf(facts, stage)).decode()},
+                    {"filename": f"lease-{request_id}.pdf",
+                     "content": base64.b64encode(lease_pdf.read_bytes()).decode()},
+                ],
             },
             timeout=20.0,
         )
