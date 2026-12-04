@@ -59,3 +59,24 @@ class UnconfirmedItemsError(FormsFillError):
     def __init__(self, items: list[str]) -> None:
         super().__init__(f"PM has not confirmed: {', '.join(items)}")
         self.items = items
+
+
+class MissingParticularsError(FormsFillError):
+    """Contract of sale particulars are missing or invalid."""
+
+    def __init__(self, items: list[str]) -> None:
+        super().__init__(f"Missing contract particulars: {', '.join(items)}")
+        self.items = items
+
+
+class ContractLayoutError(FormsFillError):
+    """A Particulars of Sale label could not be placed safely on the contract PDF.
+
+    ``reason`` is one of "missing", "ambiguous" or "no_text_layer"; the
+    locator refuses rather than guess a position (U2, KTD3).
+    """
+
+    def __init__(self, item: str, reason: str) -> None:
+        super().__init__(f"{item}: {reason}")
+        self.item = item
+        self.reason = reason
