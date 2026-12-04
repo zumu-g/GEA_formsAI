@@ -80,3 +80,23 @@ class ContractLayoutError(FormsFillError):
         super().__init__(f"{item}: {reason}")
         self.item = item
         self.reason = reason
+
+
+class VerifyError(FormsFillError):
+    """A written contract value did not re-extract from the saved PDF (R7)."""
+
+    def __init__(self, item: str) -> None:
+        super().__init__(f"{item}: verify failed")
+        self.item = item
+
+
+class ContractTooLargeError(FormsFillError):
+    """The filled contract is too big to email; nothing was sent."""
+
+    def __init__(self, size: int) -> None:
+        super().__init__(f"contract is {size} bytes, too large to email")
+        self.size = size
+
+
+class DeliveryError(FormsFillError):
+    """The email provider did not confirm acceptance of the contract email."""

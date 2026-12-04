@@ -19,8 +19,10 @@ Error responses use the engine's machine codes:
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
+import json
 import os
 import time
 import uuid
@@ -34,10 +36,19 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 
 from . import accounts, leases
+from .confirm_gate import missing_confirmations
+from .contract import deliver as contract_deliver
+from .contract.fill import fill_contract
+from .contract.particulars import CONTRACT_CONFIRM_ITEMS, parse_particulars
 from .core import fill_form
 from .registry import form_catalogue
 from .errors import (
     ApplicationAiError,
+    ContractLayoutError,
+    ContractTooLargeError,
+    DeliveryError,
+    MissingParticularsError,
+    VerifyError,
     FormsFillError,
     MissingIdentifiersError,
     ProviderConfigError,
@@ -891,6 +902,70 @@ def fill(payload: dict[str, Any], authorization: str = Header(default="")) -> An
     kind = "pdf" if result.files.pdf else "docx"
     body["review_url"] = f"{base}{_review_path(request_id, kind)}"
     return body
+
+
+MAX_CONTRACT_BODY = 30_000_000  # raw request bytes
+
+
+@app.post("/contracts/particulars")
+async def contract_particulars(request: Request, authorization: str = Header(default="")) -> Any:
+    """Write Particulars of Sale into a contract PDF; optionally email the result."""
+
+    _require_auth(authorization)
+    raw = await request.body()
+    if len(raw) > MAX_CONTRACT_BODY:
+        return _err(413, "too_large", "request body over 30 MB", size_bytes=len(raw))
+    try:
+        body = json.loads(raw)
+        pdf_in = base64.b64decode(body["source_pdf_b64"], validate=True)
+        if not pdf_in.startswith(b"%PDF"):
+            raise ValueError("not a PDF")
+        raw_particulars, confirmed = body["particulars"], body.get("confirmed") or []
+        email_to = body.get("email_to")
+        if not (isinstance(raw_particulars, dict) and isinstance(confirmed, list)):
+            raise ValueError("bad shape")
+    except (ValueError, KeyError, TypeError):
+        return _err(400, "bad_pdf", "body must be JSON with a valid base64 PDF in source_pdf_b64, "
+                    "a particulars object and a confirmed list")
+    try:
+        particulars = parse_particulars(raw_particulars)
+        unconfirmed = missing_confirmations(CONTRACT_CONFIRM_ITEMS, confirmed)
+        if unconfirmed:
+            return _err(422, "unconfirmed_items", "items not confirmed: " + ", ".join(unconfirmed),
+                        items=unconfirmed)
+        outcome = fill_contract(pdf_in, particulars)
+    except MissingParticularsError as exc:
+        return _err(422, "missing_particulars", str(exc), items=exc.items)
+    except ContractLayoutError as exc:
+        return _err(422, "contract_layout", str(exc), item=exc.item, reason=exc.reason)
+    except VerifyError as exc:
+        return _err(422, "verify_failed", str(exc), item=exc.item)
+
+    size = len(outcome.pdf)
+    # Store before emailing so a sent contract always has a retrievable copy.
+    request_id = uuid.uuid4().hex
+    out_dir = OUTPUT_ROOT / request_id
+    out_dir.mkdir(parents=True)
+    (out_dir / "contract.pdf").write_bytes(outcome.pdf)
+    base = (os.environ.get("PUBLIC_BASE_URL") or "").rstrip("/")
+    stored = {"request_id": request_id, "size_bytes": size,
+              "files": {"pdf": f"{base}/files/{request_id}/pdf"}}
+    result: dict[str, Any] = {}
+    if email_to:
+        try:
+            result["message_id"] = contract_deliver.deliver(
+                outcome.pdf, email_to, "Contract of sale", "contract-of-sale.pdf")
+            result["sent"] = True
+        except ContractTooLargeError as exc:
+            return _err(413, "too_large", str(exc), **stored)
+        except DeliveryError as exc:
+            return _err(502, "delivery_failed", str(exc), **stored)
+    return {
+        "ok": True, **stored,
+        "report": [vars(line) if not hasattr(line, "model_dump") else line.model_dump()
+                   for line in outcome.report],
+        **result,
+    }
 
 
 @app.get("/pps")
