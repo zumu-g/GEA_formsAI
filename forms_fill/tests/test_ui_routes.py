@@ -412,3 +412,40 @@ def test_ui_fill_payload_sends_confirmed_and_handles_unconfirmed_422(client):
     text = client.get("/ui/").text
     assert "payload.confirmed" in text
     assert "unconfirmed_items" in text
+
+
+# ── U6: contract-of-sale particulars review step ─────────────────────────────
+
+
+def test_ui_contract_section_posts_particulars_with_file_input(client):
+    text = client.get("/ui/").text
+    assert 'id="contract-section"' in text
+    assert 'id="contract-pdf"' in text and 'type="file"' in text
+    assert "/contracts/particulars" in text
+    assert "source_pdf_b64" in text
+    assert "Contract of sale" in text
+
+
+def test_ui_contract_lists_every_confirm_item(client):
+    from forms_fill.contract.particulars import CONTRACT_CONFIRM_ITEMS
+
+    text = client.get("/ui/").text
+    for key in CONTRACT_CONFIRM_ITEMS:
+        assert "'" + key + "'" in text, key
+
+
+def test_ui_contract_choices_have_no_default_selection(client):
+    text = client.get("/ui/").text
+    for name in ("finance", "building_pest", "special_conditions"):
+        assert 'name="contract-' + name + '"' in text, name
+    seg = text[text.index('id="contract-section"'):]
+    seg = seg[: seg.index("</fieldset>")]
+    assert "checked" not in seg
+
+
+def test_ui_contract_renders_named_refusals_and_download_on_failure(client):
+    text = client.get("/ui/").text
+    assert "needs_manual" in text
+    assert "raise with the vendor" in text
+    assert "too_large" in text and "delivery_failed" in text
+    assert "body.files" in text and "body.sent === true" in text

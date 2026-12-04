@@ -231,6 +231,14 @@
   #approve-box.show { display: block; }
   #approve-box label { margin-top: 0.6rem; }
   #approve-box label:first-of-type { margin-top: 0; }
+  /* U6: contract of sale — hides the registry form body while its own section shows */
+  #fill-form.contract-mode > :not(#stage-start), #fill-form.contract-mode #stage-start > fieldset:not(:first-of-type) { display: none; }
+  #contract-section { display: none; }
+  #contract-section.show { display: block; }
+  #contract-section .sub { display: none; margin-top: 0.4rem; }
+  #contract-section .sub.show { display: block; }
+  #contract-section table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 0.5rem; }
+  #contract-section th, #contract-section td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--rule); }
 </style>
 </head>
 <body>
@@ -393,6 +401,47 @@
     <button type="submit" id="submit-btn">Review before filling</button>
     </div>
   </form>
+
+  <!-- U6 (R8): Contract of sale particulars — own section, not a registry form -->
+  <fieldset id="contract-section">
+    <legend>Contract of sale — Particulars of Sale</legend>
+    <p class="hint">Upload the vendor solicitor's contract. Fills the purchaser particulars, checks them by read-back, and nothing is sent unless you add an Email to address.</p>
+    <label for="contract-pdf">Contract PDF</label>
+    <input id="contract-pdf" type="file" accept="application/pdf" />
+    <label for="c-purchaser_name">Purchaser name(s)</label><input id="c-purchaser_name" />
+    <label for="c-purchaser_address">Purchaser address</label><input id="c-purchaser_address" />
+    <label for="c-purchaser_email">Purchaser email</label><input id="c-purchaser_email" type="email" />
+    <label for="c-conveyancer">Purchaser's conveyancer / solicitor</label><input id="c-conveyancer" />
+    <label for="c-price">Price ($)</label><input id="c-price" inputmode="decimal" />
+    <label for="c-deposit">Deposit ($)</label><input id="c-deposit" inputmode="decimal" />
+    <label for="c-settlement_days">Settlement: days after sale (or a date below)</label>
+    <input id="c-settlement_days" type="number" min="1" />
+    <label for="c-settlement_date">Settlement date</label><input id="c-settlement_date" type="date" />
+    <label>Finance condition</label>
+    <label style="font-weight:normal"><input type="radio" name="contract-finance" value="none" /> None</label>
+    <label style="font-weight:normal"><input type="radio" name="contract-finance" value="details" /> Subject to finance</label>
+    <div class="sub" id="c-finance-sub">
+      <label for="c-approval_days">Approval days</label><input id="c-approval_days" type="number" min="1" />
+      <label for="c-lender">Lender (optional)</label><input id="c-lender" />
+      <label for="c-loan_amount">Loan amount (optional)</label><input id="c-loan_amount" inputmode="decimal" />
+    </div>
+    <label>Building and pest</label>
+    <label style="font-weight:normal"><input type="radio" name="contract-building_pest" value="none" /> None</label>
+    <label style="font-weight:normal"><input type="radio" name="contract-building_pest" value="details" /> Subject to inspection</label>
+    <div class="sub" id="c-bp-sub"><label for="c-bp_days">Days</label><input id="c-bp_days" type="number" min="1" /></div>
+    <label>Special conditions</label>
+    <label style="font-weight:normal"><input type="radio" name="contract-special_conditions" value="none" /> None</label>
+    <label style="font-weight:normal"><input type="radio" name="contract-special_conditions" value="details" /> Special conditions</label>
+    <div class="sub" id="c-sc-sub"><textarea id="c-special_text" rows="3"></textarea></div>
+    <label for="c-email_to">Email to (optional)</label><input id="c-email_to" type="email" />
+    <div id="contract-confirm" style="margin-top:1rem">
+      <strong>Confirm each item before generating</strong>
+      <div id="contract-confirm-items"></div>
+      <p class="hint" id="contract-confirm-msg"></p>
+    </div>
+    <button type="button" id="contract-submit" disabled style="margin-top:0.85rem">Fill contract</button>
+    <div id="contract-result" style="margin-top:0.85rem"></div>
+  </fieldset>
 
   <fieldset id="invite-banner" style="display:none">
     <legend>Settings</legend>
@@ -1464,6 +1513,152 @@
     if (bundleAddr) fill('property_address', bundleAddr);
   }
 
+
+  // ── U6 (R8): Contract of sale particulars ────────────────────────────────
+  const CONTRACT_KEY = '__contract_of_sale';
+  const contractSection = document.getElementById('contract-section');
+  const contractSubmit = document.getElementById('contract-submit');
+  const contractResult = document.getElementById('contract-result');
+  const cv = (id) => document.getElementById('c-' + id).value.trim();
+  const cChoice = (n) => { const r = document.querySelector('input[name="contract-' + n + '"]:checked'); return r ? r.value : ''; };
+  const contractItems = [
+    ['purchaser_name', 'Purchaser name', () => cv('purchaser_name')],
+    ['purchaser_address', 'Purchaser address', () => cv('purchaser_address')],
+    ['purchaser_email', 'Purchaser email', () => cv('purchaser_email')],
+    ['conveyancer', 'Conveyancer', () => cv('conveyancer')],
+    ['price', 'Price', () => cv('price')],
+    ['deposit', 'Deposit', () => cv('deposit')],
+    ['settlement', 'Settlement', () => cv('settlement_date') || (cv('settlement_days') && cv('settlement_days') + ' days')],
+    ['finance', 'Finance', () => cChoice('finance') === 'none' ? 'None' : cChoice('finance') ? 'Approval ' + cv('approval_days') + ' days' : ''],
+    ['building_pest', 'Building and pest', () => cChoice('building_pest') === 'none' ? 'None' : cChoice('building_pest') ? cv('bp_days') + ' days' : ''],
+    ['special_conditions', 'Special conditions', () => cChoice('special_conditions') === 'none' ? 'None' : cv('special_text')],
+  ];
+  const contractPlain = {
+    needs_manual: "the contract has no box for this item — raise with the vendor's solicitor",
+    prefilled_conflict: 'the contract already has a different value in this box',
+    overflow: 'the value is too long for its box',
+    ambiguous: 'the box could not be located with certainty',
+    missing: 'the contract has no matching label for this item',
+  };
+  function contractPdfFile() { return document.getElementById('contract-pdf').files[0]; }
+  function updateContractGate() {
+    const ticks = Array.from(document.querySelectorAll('#contract-confirm-items input[data-confirm]'));
+    const decided = ['finance', 'building_pest', 'special_conditions'].every((n) => cChoice(n));
+    contractSubmit.disabled = !(ticks.length && ticks.every((t) => t.checked) && decided && contractPdfFile());
+    document.getElementById('contract-confirm-msg').textContent = decided ? '' : 'Choose None or details for finance, building and pest, and special conditions.';
+  }
+  function buildContractConfirm() {
+    const box = document.getElementById('contract-confirm-items');
+    const ticked = {};
+    box.querySelectorAll('input[data-confirm]').forEach((t) => { ticked[t.dataset.confirm] = t.checked; });
+    box.innerHTML = '';
+    contractItems.forEach(([key, label, get]) => {
+      const row = document.createElement('div');
+      row.className = 'review-row';
+      const lab = document.createElement('div');
+      lab.className = 'review-label';
+      lab.textContent = label;
+      const val = document.createElement('div');
+      val.className = 'review-value-col';
+      val.textContent = get() || 'Not entered';
+      const tick = document.createElement('input');
+      tick.type = 'checkbox';
+      tick.dataset.confirm = key;
+      tick.checked = !!ticked[key];
+      tick.setAttribute('aria-label', 'Confirm ' + label);
+      tick.addEventListener('change', updateContractGate);
+      row.appendChild(lab); row.appendChild(val); row.appendChild(tick);
+      box.appendChild(row);
+    });
+    updateContractGate();
+  }
+  function showContractMode(on) {
+    contractSection.classList.toggle('show', on);
+    form.classList.toggle('contract-mode', on);
+    if (on) buildContractConfirm();
+  }
+  function toggleSub(radioName, subId) {
+    document.getElementById(subId).classList.toggle('show', cChoice(radioName) === 'details');
+  }
+  contractSection.addEventListener('input', buildContractConfirm);
+  contractSection.addEventListener('change', () => {
+    toggleSub('finance', 'c-finance-sub'); toggleSub('building_pest', 'c-bp-sub'); toggleSub('special_conditions', 'c-sc-sub');
+    buildContractConfirm();
+  });
+  formSelect.addEventListener('change', () => showContractMode(formSelect.value === CONTRACT_KEY));
+
+  function contractParticulars() {
+    const p = {
+      purchaser_name: cv('purchaser_name'), purchaser_address: cv('purchaser_address'),
+      purchaser_email: cv('purchaser_email'), conveyancer: cv('conveyancer'),
+      price: cv('price'), deposit: cv('deposit'),
+    };
+    if (cv('settlement_date')) p.settlement_date = cv('settlement_date');
+    else if (cv('settlement_days')) p.settlement_days = Number(cv('settlement_days'));
+    if (cChoice('finance') === 'none') p.finance = 'none';
+    else {
+      p.finance = { approval_days: Number(cv('approval_days')) };
+      if (cv('lender')) p.finance.lender = cv('lender');
+      if (cv('loan_amount')) p.finance.loan_amount = cv('loan_amount');
+    }
+    p.building_pest = cChoice('building_pest') === 'none' ? 'none' : Number(cv('bp_days'));
+    p.special_conditions = cChoice('special_conditions') === 'none' ? 'none' : cv('special_text');
+    return p;
+  }
+  function readBase64(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result).replace(/^data:[^,]*,/, ''));
+      fr.onerror = () => reject(fr.error);
+      fr.readAsDataURL(file);
+    });
+  }
+  function contractPdfLink(files) {
+    return files && files.pdf ? '<p><a href="' + esc(files.pdf) + '" target="_blank">Download PDF</a></p>' : '';
+  }
+  function renderContractError(body, status) {
+    const named = body.items || (body.item ? [body.item] : []);
+    let html = '<div class="warn"><strong>' + esc(body.error || ('HTTP ' + status)) + '</strong>: ' + esc(body.message || '');
+    if (body.reason) html += '<br>' + esc(body.item || '') + ' — ' + esc(body.reason) + ': ' + esc(contractPlain[body.reason] || '');
+    else if (named.length) html += '<br>Items: ' + esc(named.join(', '));
+    // too_large / delivery_failed still produced a PDF the agent can download.
+    html += '</div>' + contractPdfLink(body.files);
+    contractResult.innerHTML = html;
+  }
+  function renderContractSuccess(body) {
+    let html = '<strong>Filled — review before sending.</strong>' + contractPdfLink(body.files);
+    html += '<table><tr><th>Item</th><th>Page</th><th>Value</th><th>Action</th></tr>'
+      + (body.report || []).map((r) => '<tr><td>' + esc(r.item) + '</td><td>' + esc(r.page) + '</td><td>' + esc(r.value) + '</td><td>' + esc(r.action) + '</td></tr>').join('')
+      + '</table>';
+    if (body.sent === true) html += '<p><strong>Sent</strong></p>';
+    contractResult.innerHTML = html;
+  }
+  contractSubmit.addEventListener('click', async () => {
+    contractSubmit.disabled = true;
+    contractResult.textContent = 'Filling…';
+    try {
+      const payload = {
+        source_pdf_b64: await readBase64(contractPdfFile()),
+        particulars: contractParticulars(),
+        confirmed: Array.from(document.querySelectorAll('#contract-confirm-items input[data-confirm]:checked')).map((t) => t.dataset.confirm),
+      };
+      if (cv('email_to')) payload.email_to = cv('email_to');
+      const resp = await fetch(API + '/contracts/particulars', {
+        method: 'POST',
+        headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+        body: JSON.stringify(payload),
+      });
+      const body = await resp.json();
+      if (!resp.ok || body.ok === false) renderContractError(body, resp.status);
+      else renderContractSuccess(body);
+    } catch (err) {
+      contractResult.innerHTML = '<div class="warn">Request failed: ' + esc(err) + '</div>';
+    } finally {
+      updateContractGate();
+    }
+  });
+  document.getElementById('contract-pdf').addEventListener('change', updateContractGate);
+
   async function loadForms() {
     try {
       const resp = await fetch(API + '/forms', { headers: authHeaders() });
@@ -1494,6 +1689,12 @@
           opt.textContent = f.short_title;
           optgroup.appendChild(opt);
         });
+        if (g === 'GEA Sales') { // U6: client-side entry, not a registry form
+          const copt = document.createElement('option');
+          copt.value = CONTRACT_KEY;
+          copt.textContent = 'Contract of sale';
+          optgroup.appendChild(copt);
+        }
         formSelect.appendChild(optgroup);
         delete groups[g];
       });
