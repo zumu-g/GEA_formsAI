@@ -167,3 +167,5 @@ class FormSpec:
     # lays the returned document out via render_html. template/text_ops/
     # checkbox_ops are unused: pass Path(), (), ().
     build_html: Callable[[dict[str, str]], "HtmlDocument"] | None = None
+    # Review items the PM/agent must confirm before fill_form runs (empty = no gate).
+    confirm_items: tuple[str, ...] = ()

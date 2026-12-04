@@ -8,8 +8,8 @@ the result with blank/filled accounting.
 
 from __future__ import annotations
 
+from .confirm_gate import missing_confirmations
 from .errors import MissingIdentifiersError, UnconfirmedItemsError
-from .forms.residential_rental_agreement.confirm import CONFIRM_ITEMS
 from .models import FillFiles, FillRequest, FillResult, apply_service_address_defaults
 from .providers.base import PropertyDataProvider, select_provider
 from .registry import get_form_spec
@@ -22,11 +22,10 @@ def fill_form(
     confirmed: list[str] | tuple[str, ...] = (),
 ) -> FillResult:
     spec = get_form_spec(request.form)
-    # R11/KTD7: no lease is made from any caller until the PM confirms every item.
-    if spec.key == "residential_rental_agreement":
-        missing = [i for i in CONFIRM_ITEMS if i not in confirmed]
-        if missing:
-            raise UnconfirmedItemsError(missing)
+    # R11/KTD7: no document is made from any caller until every declared item is confirmed.
+    missing = missing_confirmations(spec.confirm_items, confirmed)
+    if missing:
+        raise UnconfirmedItemsError(missing)
 
     if spec.requires_bundle:
         ids = request.identifiers

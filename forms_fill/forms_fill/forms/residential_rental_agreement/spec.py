@@ -15,6 +15,7 @@ from pathlib import Path
 
 from ...formspec import FormSpec
 from ...models import TenancyBundle
+from .confirm import CONFIRM_ITEMS
 from .document import RENT_PERIODS, TERM_TYPES, build_html
 from .._rental_agreement_shared import (
     LEASE_FIELDS_COMMON,
@@ -276,6 +277,7 @@ SPEC = FormSpec(
     engine="html",
     build_html=build_html,
     build_context=build_context,
+    confirm_items=CONFIRM_ITEMS,
     selector_fields=("term_type", "rent_period", "is_renewal"),
     caller_field_options={"term_type": TERM_TYPES, "rent_period": RENT_PERIODS},
     title="Residential rental agreement (Form 1)",
