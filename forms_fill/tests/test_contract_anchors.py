@@ -154,7 +154,7 @@ def test_straight_and_curly_apostrophes_both_match():
 def test_stamped_purchaser_is_reported_prefilled():
     doc = pymupdf.open(BELLAGIO)
     rect = locate(doc, ["purchaser_name"])["purchaser_name"].rect
-    doc[0].insert_text((rect.x0 + 60, rect.y1 - 2), "MATTHEW BOTROS", fontsize=9)
+    doc[0].insert_text((rect.x0 + 2, rect.y1 - 2), "MATTHEW BOTROS", fontsize=9)
     doc = pymupdf.open("pdf", doc.tobytes())
     assert locate(doc, ["purchaser_name"])["purchaser_name"].prefilled == "matthew botros"
 
@@ -162,3 +162,17 @@ def test_stamped_purchaser_is_reported_prefilled():
 def test_unknown_item_is_rejected():
     with pytest.raises(ValueError):
         locate(pymupdf.open(BELLAGIO), ["vendor_shoe_size"])
+
+
+def test_bellagio_loan_approval_below_fallback():
+    doc = pymupdf.open(BELLAGIO)
+    found = locate(doc, ["loan_approval", "loan_approval_below"])
+    line, below = found["loan_approval"].rect, found["loan_approval_below"].rect
+    assert found["loan_approval_below"].prefilled == ""
+    assert below.y0 >= line.y1 and below.height >= 9
+    assert below.width > 85
+    assert _words_centred_in(doc[below_page(found)], below) == ""
+
+
+def below_page(found):
+    return found["loan_approval_below"].page

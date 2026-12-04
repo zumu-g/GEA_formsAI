@@ -149,7 +149,7 @@ def _label_matches(pg: _Page, label: Label):
         for i in range(len(row) - n + 1):
             if tuple(w.token for w in row[i : i + n]) != label.tokens:
                 continue
-            if i > 0 and (label.first_on_row or row[i].rect.x0 - row[i - 1].rect.x1 < LABEL_GAP):
+            if i > 0 and (label.first_on_row or row[i].rect.x0 - row[i - 1].rect.x1 < label.min_gap):
                 continue
             rest = row[i + n :]
             if rest and rest[0].token in label.forbid_next:
@@ -176,9 +176,32 @@ def _in_section(pg: _Page, label_rect, label: Label, heading) -> bool:
     return 1 < dy <= label.within
 
 
+def _bounds(page: pymupdf.Page) -> pymupdf.Rect:
+    """Page bounds in unrotated space, the space of get_text words and drawings."""
+    return page.rect * page.derotation_matrix
+
+
+def _value_column(pg: _Page) -> float | None:
+    """Most common x where a row's text resumes after a label gap."""
+    xs = []
+    for row in pg.rows:
+        for a, b in zip(row, row[1:]):
+            if b.rect.x0 - a.rect.x1 >= LABEL_GAP:
+                xs.append(round(b.rect.x0))
+                break
+    return max(set(xs), key=xs.count) if xs else None
+
+
+def _align(pg: _Page, label: Label, rect: pymupdf.Rect) -> pymupdf.Rect:
+    col = _value_column(pg) if label.value_column else None
+    if col is not None and rect.x0 < col < rect.x1 - MIN_WIDTH:
+        rect = pymupdf.Rect(col, rect.y0, rect.x1, rect.y1)
+    return rect
+
+
 def _right_limit(pg: _Page, x: float, y: float) -> float:
     walls = [v.x0 for v in pg.vrules if v.x0 > x + 10 and v.y0 <= y <= v.y1]
-    return min(walls, default=pg.page.rect.width - PAGE_MARGIN + 2) - 2
+    return min(walls, default=_bounds(pg.page).width - PAGE_MARGIN + 2) - 2
 
 
 def _prefilled(pg: _Page, rect: pymupdf.Rect) -> str:
@@ -203,7 +226,7 @@ def _right_region(pg: _Page, item: str, label: Label, row, matched, rest):
     ]
     limit = min(h.x1 for h in underline) if underline else _right_limit(pg, end, (y0 + y1) / 2)
     x1 = min([limit] + [s - 2 for s in stops])
-    rect = pymupdf.Rect(end + 2, y0, x1, y1) & pg.page.rect
+    rect = _align(pg, label, pymupdf.Rect(end + 2, y0, x1, y1) & _bounds(pg.page))
     if rect.width < MIN_WIDTH:
         return None
     return Anchor(item, pg.number, rect, _prefilled(pg, rect))
@@ -219,7 +242,7 @@ def _below_region(pg: _Page, item: str, label: Label, row, matched):
     for r in pg.rows:
         if top - 1 <= r[0].rect.y0 < bottom and any(w.token in label.printed for w in r):
             top = max(top, max(w.rect.y1 for w in r))
-    rect = pymupdf.Rect(x0, top + 1, _right_limit(pg, x0, (top + bottom) / 2), bottom - 1)
+    rect = _align(pg, label, pymupdf.Rect(x0, top + 1, _right_limit(pg, x0, (top + bottom) / 2), bottom - 1))
     if rect.height < MIN_HEIGHT or rect.width < MIN_WIDTH:
         return None
     prefilled = _prefilled(pg, rect)

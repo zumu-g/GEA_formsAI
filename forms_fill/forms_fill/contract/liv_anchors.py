@@ -36,6 +36,13 @@ class Label:
     # "below" only: region starts at the label's left edge (full-width box)
     # instead of after the label (label-column / value-column table).
     full_width: bool = False
+    # Start the region no further left than the page's value column (the x
+    # where most boxed values start), so a value never sits in the label column.
+    value_column: bool = False
+    # White space required before the label when it is not first on its row.
+    # Smaller for "of" on the Gadens purchaser row: a prefilled name may run up
+    # to it, and an "of" inside a name makes the match ambiguous (refused).
+    min_gap: float = 15.0
 
 
 def _fs(*words: str) -> frozenset[str]:
@@ -44,19 +51,19 @@ def _fs(*words: str) -> frozenset[str]:
 
 ITEMS: dict[str, tuple[Label, ...]] = {
     "purchaser_name": (
-        Label(("purchaser/s",), stop=_fs("of"), require_stop=True),
+        Label(("purchaser/s",), stop=_fs("of"), require_stop=True, value_column=True),
         Label(("name:", "*"), after=("purchaser",), within=25),
     ),
     "purchaser_address": (
-        Label(("of",), after=("purchaser/s",), within=0),
+        Label(("of",), after=("purchaser/s",), within=0, min_gap=3.0),
         Label(("address:", "*"), after=("purchaser",), within=40),
     ),
     "purchaser_email": (
-        Label(("purchaser/s",), direction="below", printed=_fs("of")),
+        Label(("purchaser/s",), direction="below", printed=_fs("of"), value_column=True),
         Label(("email:",), stop=_fs("abn/acn:"), after=("purchaser",), within=60),
     ),
     "conveyancer": (
-        Label(("purchaser's", "legal"), forbid_next=_fs("practitioner")),
+        Label(("purchaser's", "legal"), forbid_next=_fs("practitioner"), value_column=True),
         Label(("name:",), after=("purchaser's", "legal", "practitioner", "or", "conveyancer"), within=25),
     ),
     "price": (Label(("price", "$")),),
@@ -72,6 +79,8 @@ ITEMS: dict[str, tuple[Label, ...]] = {
         Label(("loan", "amount:", "no", "more", "than", "$"), stop=_fs("approval")),
     ),
     "loan_approval": (Label(("approval", "date:")),),
+    # Fallback when the same-line date blank is too narrow for "N days from contract date".
+    "loan_approval_below": (Label(("approval", "date:"), direction="below", full_width=True),),
     "building_checkbox": (Label(("building", "report"), direction="checkbox"),),
     "pest_checkbox": (Label(("pest", "report"), direction="checkbox"),),
     "special_conditions": (
